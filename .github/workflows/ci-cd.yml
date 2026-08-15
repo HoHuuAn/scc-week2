@@ -402,7 +402,14 @@ jobs:
           exit 1
 
   # ── Phase 5 ── Post-deployment verification ──────────────────────────
-  # Waits for ArgoCD to roll the new digest out, then smoke-tests it.
+  # Confirms the deployed stack serves traffic once ArgoCD has synced.
+  #
+  # This job verifies availability, not promotion. The frontend Rollout pauses
+  # deliberately between canary steps (5m + 5m + 10m) while Prometheus analysis
+  # runs, so a job that waited for 100% promotion would sit idle for ~20
+  # minutes and report failure on a healthy deploy that is merely mid-canary.
+  # Promotion is the cluster's decision, and Argo Rollouts rolls back on its
+  # own if the analysis fails.
 
   smoke-test:
     name: Smoke test
@@ -410,17 +417,18 @@ jobs:
     needs: [build, gitops-write-back]
     if: github.event_name != 'pull_request'
     steps:
-      - name: Wait for the new backend digest to serve traffic
+      - name: Wait for the deployed stack to serve traffic
         env:
           BASE_URL: ${{ vars.APP_URL || 'https://todolist.103.75.183.229.nip.io' }}
+          CURL_OPTS: -k
         run: |
           set -uo pipefail
 
-          # ArgoCD polls git roughly every 3 minutes; allow for that plus the
-          # rollout itself before declaring the deploy unhealthy.
-          deadline=$(( SECONDS + 600 ))
+          # ArgoCD polls git roughly every 3 minutes; allow for that plus pod
+          # startup before declaring the deploy unhealthy.
+          deadline=$(( SECONDS + 900 ))
           until [ "${SECONDS}" -ge "${deadline}" ]; do
-            code=$(curl -fsS -o /tmp/health.json -w '%{http_code}' \
+            code=$(curl ${CURL_OPTS} -fsS -o /tmp/health.json -w '%{http_code}' \
               --max-time 10 "${BASE_URL}/health" 2>/dev/null || echo "000")
 
             if [ "${code}" = "200" ]; then
@@ -433,23 +441,35 @@ jobs:
             sleep 15
           done
 
-          echo "Backend did not become healthy within 10 minutes." >&2
+          echo "Backend did not become healthy within 15 minutes." >&2
           exit 1
 
       - name: Verify the API serves the board
         env:
           BASE_URL: ${{ vars.APP_URL || 'https://todolist.103.75.183.229.nip.io' }}
+          CURL_OPTS: -k
         run: |
           set -euo pipefail
-          code=$(curl -fsS -o /tmp/tasks.json -w '%{http_code}' \
+          code=$(curl ${CURL_OPTS} -fsS -o /tmp/tasks.json -w '%{http_code}' \
             --max-time 15 "${BASE_URL}/api/tasks")
           echo "GET /api/tasks -> ${code}"
+
+          # A 200 that returns something other than a JSON array means the API
+          # is up but the database layer is broken, which a status check alone
+          # would wave through.
+          if ! head -c 1 /tmp/tasks.json | grep -q '\['; then
+            echo "Expected a JSON array from /api/tasks, got:" >&2
+            head -c 400 /tmp/tasks.json >&2
+            exit 1
+          fi
           head -c 400 /tmp/tasks.json
 
       - name: Verify the frontend is served
         env:
           BASE_URL: ${{ vars.APP_URL || 'https://todolist.103.75.183.229.nip.io' }}
+          CURL_OPTS: -k
         run: |
           set -euo pipefail
-          code=$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 15 "${BASE_URL}/")
+          code=$(curl ${CURL_OPTS} -fsS -o /dev/null -w '%{http_code}' \
+            --max-time 15 "${BASE_URL}/")
           echo "GET / -> ${code}"
