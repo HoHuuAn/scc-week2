@@ -20,8 +20,11 @@ permissions:
 
 env:
   REGISTRY: docker.io
-  IMAGE_FE: ${{ secrets.DOCKER_USERNAME }}/devops-todolist-fe
-  IMAGE_BE: ${{ secrets.DOCKER_USERNAME }}/devops-todolist-be
+  # The Docker Hub namespace is not a credential, so it lives in a repo
+  # variable; only DOCKER_TOKEN is a secret. Keeping it in `secrets` made
+  # every image reference look like a leaked value to SAST.
+  IMAGE_FE: ${{ vars.DOCKER_USERNAME }}/devops-todolist-fe
+  IMAGE_BE: ${{ vars.DOCKER_USERNAME }}/devops-todolist-be
   GITOPS_REPO: HoHuuAn/devops-todolist-gitops
   GITOPS_VALUES: envs/prod/values.yaml
 
@@ -64,16 +67,24 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run Semgrep
-        # SARIF is uploaded below for the Security tab; the build only fails
-        # on findings Semgrep classifies as errors.
+        # Two passes over the same rules. The first always succeeds and only
+        # produces SARIF, so every finding — including advisory ones — still
+        # reaches the Security tab. The second is the actual gate and is
+        # limited to ERROR severity.
+        #
+        # `--error` alone was too blunt: it fails on informational notes as
+        # well, which means a CSRF advisory or a style hint blocks a deploy.
         run: |
-          semgrep scan \
-            --config p/default \
-            --config p/javascript \
-            --config p/nodejs \
-            --config p/security-audit \
-            --sarif --output semgrep.sarif \
-            --error
+          set -euo pipefail
+
+          COMMON="--config p/default --config p/javascript
+                  --config p/nodejs --config p/security-audit
+                  --metrics off"
+
+          semgrep scan $COMMON --sarif --output semgrep.sarif || true
+
+          echo "--- gating on ERROR-severity findings ---"
+          semgrep scan $COMMON --severity ERROR --error
 
       - name: Upload Semgrep SARIF
         if: always()
@@ -212,7 +223,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
+          username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
       # Build once to a local image so it can be scanned before it is pushed.
