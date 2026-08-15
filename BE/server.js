@@ -3,6 +3,7 @@
 const express = require('express');
 const cors = require('cors');
 const Database = require('better-sqlite3');
+const promClient = require('prom-client');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -10,6 +11,8 @@ const os = require('os');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+// Label value on every exported metric; the canary analysis query filters on it.
+const APP_NAME = process.env.APP_NAME || 'todolist-backend';
 const DB_PATH = process.env.DB_PATH || '/data/app.db';
 const VALID_STATUSES = ['todo', 'in-progress', 'done'];
 const STATUS_ORDER = "CASE status WHEN 'todo' THEN 0 WHEN 'in-progress' THEN 1 WHEN 'done' THEN 2 ELSE 3 END";
@@ -131,6 +134,56 @@ console.log(`[DB] Connected — ${DB_PATH}`);
 
 app.use(cors());
 app.use(express.json());
+
+// ── Prometheus metrics ──────────────────────────────────────────────
+// Argo Rollouts' AnalysisTemplate queries http_requests_total to decide
+// whether a canary is healthy, so the label set here is what the canary
+// analysis depends on. Changing label names breaks the rollout query.
+const metrics = new promClient.Registry();
+metrics.setDefaultLabels({ app: APP_NAME });
+promClient.collectDefaultMetrics({ register: metrics });
+
+const httpRequestsTotal = new promClient.Counter({
+    name: 'http_requests_total',
+    help: 'Total HTTP requests, labelled by method, route and status class.',
+    labelNames: ['method', 'route', 'status'],
+    registers: [metrics],
+});
+
+const httpRequestDuration = new promClient.Histogram({
+    name: 'http_request_duration_seconds',
+    help: 'HTTP request latency in seconds.',
+    labelNames: ['method', 'route', 'status'],
+    buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
+    registers: [metrics],
+});
+
+app.use((req, res, next) => {
+    const endTimer = httpRequestDuration.startTimer();
+
+    res.on('finish', () => {
+        // Prefer the matched route pattern ("/api/tasks/:id") over the raw
+        // path so per-id URLs do not explode metric cardinality.
+        const route = req.route?.path
+            ?? (req.baseUrl || '') + (req.path ?? '')
+            ?? 'unknown';
+        const labels = {
+            method: req.method,
+            route,
+            status: String(res.statusCode),
+        };
+
+        httpRequestsTotal.inc(labels);
+        endTimer(labels);
+    });
+
+    next();
+});
+
+app.get('/metrics', async (_req, res) => {
+    res.set('Content-Type', metrics.contentType);
+    res.end(await metrics.metrics());
+});
 
 app.get('/health', (_req, res) => {
     res.json({
@@ -275,6 +328,11 @@ app.use((err, _req, res, _next) => {
     res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, HOST, () => {
-    console.log(`[Server] Listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, HOST, () => {
+        console.log(`[Server] Listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+    });
+}
+
+module.exports = app;
+module.exports.db = db;
