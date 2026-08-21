@@ -26,7 +26,9 @@ env:
   IMAGE_FE: ${{ vars.DOCKER_USERNAME }}/devops-todolist-fe
   IMAGE_BE: ${{ vars.DOCKER_USERNAME }}/devops-todolist-be
   GITOPS_REPO: HoHuuAn/devops-todolist-gitops
-  GITOPS_VALUES: envs/prod/values.yaml
+  # Space-separated: every environment overlay CI keeps current. Leaving an
+  # overlay out lets it drift to a stale mutable tag.
+  GITOPS_VALUES: "envs/staging/values.yaml envs/prod/values.yaml"
 
 jobs:
   # ── Phase 1 ── Code verification & security ──────────────────────────
@@ -358,15 +360,16 @@ jobs:
 
           # Pin by digest so the cluster runs exactly the bits CI scanned and
           # signed. The tag is kept alongside purely for human readability.
-          yq -i '
-            .frontend.image.tag = strenv(SHA) |
-            .frontend.image.digest = strenv(FE_DIGEST) |
-            .backend.image.tag = strenv(SHA) |
-            .backend.image.digest = strenv(BE_DIGEST)
-          ' "${GITOPS_VALUES}"
-
-          echo "--- updated ${GITOPS_VALUES} ---"
-          cat "${GITOPS_VALUES}"
+          for f in ${GITOPS_VALUES}; do
+            yq -i '
+              .frontend.image.tag = strenv(SHA) |
+              .frontend.image.digest = strenv(FE_DIGEST) |
+              .backend.image.tag = strenv(SHA) |
+              .backend.image.digest = strenv(BE_DIGEST)
+            ' "${f}"
+            echo "--- updated ${f} ---"
+            cat "${f}"
+          done
 
       - name: Commit and push
         run: |
@@ -376,12 +379,12 @@ jobs:
 
           # Scope the check to the values file: the downloaded digests/
           # directory is untracked noise that must not count as a change.
-          if git diff --quiet -- "${GITOPS_VALUES}"; then
+          if git diff --quiet -- ${GITOPS_VALUES}; then
             echo "Values already current; nothing to commit."
             exit 0
           fi
 
-          git add "${GITOPS_VALUES}"
+          git add ${GITOPS_VALUES}
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           git commit -m "chore: deploy ${GITHUB_SHA::7} from ${GITHUB_REPOSITORY}" \
                      -m "Frontend: $(cat digests/fe)" \
