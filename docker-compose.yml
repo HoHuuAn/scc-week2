@@ -49,21 +49,6 @@ services:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000/health',(r)=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
 
   # ─────────────────────────────────────────────────────────────
-  #  Redis  —  Optional in-memory cache (demonstrates multi-service)
-  # ─────────────────────────────────────────────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: devops_todolist_redis
-    ports:
-      - "6379:6379"
-    networks:
-      - net
-    restart: unless-stopped
-    command: redis-server --appendonly yes
-    volumes:
-      - redis-data:/data
-
-  # ─────────────────────────────────────────────────────────────
   #  Nginx  —  Reverse proxy (optional: routes /api → BE, / → FE)
   # ─────────────────────────────────────────────────────────────
   nginx-proxy:
@@ -88,10 +73,8 @@ networks:
     driver: bridge
 
 # ─────────────────────────────────────────────────────────────────
-#  Volumes  —  Persistent storage for DB and Redis data
+#  Volumes  —  Persistent storage for DB data
 # ─────────────────────────────────────────────────────────────────
 volumes:
   db-data:
     name: db_data
-  redis-data:
-    name: redis_data

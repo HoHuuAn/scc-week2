@@ -12,12 +12,12 @@ This project demonstrates a **multi-container Docker application** with a React/
 │     /*     ───────────────────────►  FE (React/Vite :80)│
 └──────────────────┬──────────────────────────────────────┘
                    │
-         ┌─────────┼─────────────┐
-         │         │             │
-      ┌──┴──┐   ┌──┴──┐     ┌────┴────┐
-      │  FE │   │  BE │     │  Redis  │
-      │:8080│   │:3000│     │  :6379  │
-      └──┬──┘   └──┬──┘     └─────────┘
+         ┌─────────┤
+         │         │
+      ┌──┴──┐   ┌──┴──┐
+      │  FE │   │  BE │
+      │:8080│   │:3000│
+      └──┬──┘   └──┬──┘
          │         │
     ┌────┴───┐     │
     │Nginx   │     │
@@ -36,7 +36,6 @@ This project demonstrates a **multi-container Docker application** with a React/
 | `nginx-proxy` | `nginx:alpine` | `80` | Reverse proxy — routes `/api/*` to BE, all else to FE |
 | `fe` | custom (`./FE/Dockerfile`) | `8080` | React/Vite build served by Nginx |
 | `be` | custom (`./BE/Dockerfile`) | `3000` | Node.js + Express REST API |
-| `redis` | `redis:7-alpine` | `6379` | In-memory cache (optional) |
 
 ## Prerequisites
 
@@ -72,7 +71,6 @@ NAME           IMAGE            STATUS          PORTS
 be             be               Up (healthy)   0.0.0.0:3000->3000/tcp
 fe             fe               Up             0.0.0.0:8080->80/tcp
 nginx_proxy    nginx-proxy      Up             0.0.0.0:80->80/tcp
-redis          redis            Up             0.0.0.0:6379->6379/tcp
 ```
 
 ### 4. Access the app
